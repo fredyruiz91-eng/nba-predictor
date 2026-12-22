@@ -81,7 +81,7 @@ with st.container(border=True):
         f"Equipos en liga: {len(equipos)}\n\n"
         f"Promedio puntos a favor: {prom_favor:.1f}\n\n"
         f"Promedio puntos en contra: {prom_contra:.1f}\n\n"
-        f"Modelo: Random Forest (victoria + puntos esperados)"
+        f"Modelo: Random Forest + ajuste logístico (victoria + puntos esperados)"
     )
 
     col_local, col_visitante = st.columns(2)
@@ -96,7 +96,7 @@ with st.container(border=True):
         if local == visitante:
             st.warning("Elegí dos equipos distintos.")
         else:
-            # Preparar dataset
+            # --- Entrenar modelos con el CSV (Random Forest) ---
             df_ent = df.copy()
             X = df_ent[["pts_favor", "pts_contra", "win_pct", "pts_local", "pts_visitante"]].values
             y_win = (df_ent["win_pct"] > df_ent["win_pct"].median()).astype(int).values
@@ -110,6 +110,14 @@ with st.container(border=True):
             fila_local = sub[sub["equipo"] == local].iloc[0]
             fila_visitante = sub[sub["equipo"] == visitante].iloc[0]
 
+            # --- Puntos esperados: promedio ofensivo vs defensa rival + localía ---
+            pts_local = (fila_local["pts_favor"] + fila_visitante["pts_contra"]) / 2
+            pts_visitante = (fila_visitante["pts_favor"] + fila_local["pts_contra"]) / 2
+
+            pts_local += (fila_local["pts_local"] - fila_local["pts_favor"]) * 0.5
+            pts_visitante += (fila_visitante["pts_visitante"] - fila_visitante["pts_favor"]) * 0.5
+
+            # Mezcla con la predicción del Random Forest
             feat_local = [[fila_local["pts_favor"], fila_local["pts_contra"],
                            fila_local["win_pct"], fila_local["pts_local"],
                            fila_local["pts_visitante"]]]
@@ -117,15 +125,13 @@ with st.container(border=True):
                                fila_visitante["win_pct"], fila_visitante["pts_local"],
                                fila_visitante["pts_visitante"]]]
 
-            prob_local = clf.predict_proba(feat_local)[0][1]
-            prob_visitante = clf.predict_proba(feat_visitante)[0][1]
+            pts_local = 0.7 * pts_local + 0.3 * reg.predict(feat_local)[0]
+            pts_visitante = 0.7 * pts_visitante + 0.3 * reg.predict(feat_visitante)[0]
 
-            total = prob_local + prob_visitante
-            prob_local = prob_local / total
-            prob_visitante = prob_visitante / total
-
-            pts_local = reg.predict(feat_local)[0] + (fila_local["pts_local"] - fila_local["pts_favor"]) * 0.3
-            pts_visitante = reg.predict(feat_visitante)[0] + (fila_visitante["pts_visitante"] - fila_visitante["pts_favor"]) * 0.3
+            # --- Probabilidad coherente con la diferencia de puntos ---
+            diff = pts_local - pts_visitante
+            prob_local = 1 / (1 + np.exp(-diff / 12))
+            prob_visitante = 1 - prob_local
 
             st.markdown("---")
             st.markdown(f"### {local} vs {visitante}")
